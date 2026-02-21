@@ -42,7 +42,8 @@ class ConnectionManager:
             ws = self.active_connections[target_id]["ws"]
             try:
                 await ws.send_json(message)
-                log("SIGNAL", f"发送信令 '{message.get('type')}' 到 {self.active_connections[target_id]['name']}")
+                if message.get("type") != "transfer_progress":
+                    log("SIGNAL", f"发送信令 '{message.get('type')}' 到 {self.active_connections[target_id]['name']}")
             except Exception as e:
                 log("ERROR", f"发送失败给 {target_id}: {e}")
 

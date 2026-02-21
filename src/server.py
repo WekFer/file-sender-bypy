@@ -1,7 +1,8 @@
 import os
 import asyncio
+import time
 from urllib.parse import quote
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, HTTPException
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, HTTPException, Header
 from fastapi.responses import FileResponse, StreamingResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -24,8 +25,9 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str, device_type: 
             
             if target_id:
                 data["sender_id"] = client_id
+                if client_id in manager.active_connections:
+                    data["sender_name"] = manager.active_connections[client_id].get("name", "Unknown")
                 
-                # 修复 1：发送方发起请求时，服务器必须在内存中注册这个会话
                 if msg_type == "request_transfer":
                     session_id = data.get("session_id")
                     transfer_sessions[session_id] = {
@@ -35,7 +37,6 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str, device_type: 
                         "save_dir": None
                     }
                 
-                # 修复 2：接收方同意接收了
                 elif msg_type == "accept_transfer":
                     session_id = data.get("session_id")
                     save_dir = data.get("save_dir")
@@ -43,8 +44,6 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str, device_type: 
                         transfer_sessions[session_id]["save_dir"] = save_dir
                         log("SESSION", f"✅ 目标同意接收，保存路径: {save_dir or '内存中转'}")
                         
-                        # 核心修复：如果接收方是电脑且指定了保存路径
-                        # 服务器可以直接把文件写进硬盘，此时立即通知发送方开始 POST 上传！
                         if save_dir:
                             sender_id = transfer_sessions[session_id]["sender"]
                             files = transfer_sessions[session_id].get("files", [])
@@ -55,7 +54,6 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str, device_type: 
                                     "session_id": session_id
                                 })
                 
-                # 继续将信令转发给目标
                 await manager.send_to(target_id, data)
                 
     except WebSocketDisconnect:
@@ -70,17 +68,14 @@ async def download_file(session_id: str, file_id: str, filename: str):
     encoded_name = quote(filename)
     headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{encoded_name}"}
 
-    # 1. 如果是 PC 发送的本地文件 (直接读取硬盘发给客户端)
     if file_id in local_files:
         path = local_files[file_id]
         log("STREAM", f"📁 直接读取本地文件提供下载: {path}")
         return FileResponse(path, headers=headers)
 
-    # 2. 如果是 手机传手机 (开启内存中转)
     log("STREAM", f"⏳ 接收方建立通道，等待发送方上传: {filename}")
     relay_queues[file_id] = asyncio.Queue(maxsize=10) 
     
-    # 修复 3：通知发送方时带上 session_id
     session = transfer_sessions.get(session_id, {})
     sender_id = session.get("sender")
     if sender_id:
@@ -107,15 +102,44 @@ async def download_file(session_id: str, file_id: str, filename: str):
     return StreamingResponse(stream_generator(), media_type="application/octet-stream", headers=headers)
 
 @app.post("/upload/{session_id}/{file_id}")
-async def upload_file(session_id: str, file_id: str, filename: str, request: Request):
+async def upload_file(session_id: str, file_id: str, filename: str, request: Request, content_length: int = Header(0, alias="Content-Length")):
     """发送方发起 POST 推送文件流"""
     session = transfer_sessions.get(session_id)
     if not session:
         raise HTTPException(status_code=400, detail="Invalid session")
 
+    sender_id = session.get("sender")
+    target_id = session.get("target")
     save_dir = session.get("save_dir")
+    total_size = int(content_length) if content_length else 1 # 避免除 0 错误
 
-    # 1. 目标是PC，且指定了保存目录 (直接流式写入硬盘，不占用过多内存)
+    received_bytes = 0
+    last_broadcast_time = 0.0
+
+    async def broadcast_progress(current_bytes, is_finished=False):
+        nonlocal last_broadcast_time
+        now = time.time()
+        # 控制 0.5s 广播一次，或者是最后一次直接发
+        if is_finished or (now - last_broadcast_time > 0.5):
+            progress_event = {
+                "type": "transfer_progress",
+                "session_id": session_id,
+                "file_id": file_id,
+                "filename": filename,
+                "loaded": current_bytes,
+                "total": total_size,
+                "finished": is_finished,
+                "sender_id": sender_id
+            }
+            # 同时发给发送端和接收端
+            if sender_id and sender_id != "SERVER_PC":
+                await manager.send_to(sender_id, progress_event)
+            if target_id:
+                await manager.send_to(target_id, progress_event)
+            
+            last_broadcast_time = now
+
+    # 1. 目标是PC，且指定了保存目录
     if save_dir:
         save_path = os.path.join(save_dir, filename)
         log("STREAM", f"📥 边收边写至硬盘: {save_path}")
@@ -123,6 +147,10 @@ async def upload_file(session_id: str, file_id: str, filename: str, request: Req
             with open(save_path, "wb") as f:
                 async for chunk in request.stream():
                     f.write(chunk)
+                    received_bytes += len(chunk)
+                    await broadcast_progress(received_bytes)
+            
+            await broadcast_progress(received_bytes, is_finished=True)
             return {"status": "ok"}
         except Exception as e:
             log("ERROR", f"写入失败: {e}")
@@ -138,7 +166,11 @@ async def upload_file(session_id: str, file_id: str, filename: str, request: Req
     try:
         async for chunk in request.stream():
             await queue.put(chunk)
+            received_bytes += len(chunk)
+            await broadcast_progress(received_bytes)
+            
         await queue.put(None) # 结束标志
+        await broadcast_progress(received_bytes, is_finished=True)
         log("STREAM", f"✅ 内存中转完成: {filename}")
         return {"status": "ok"}
     except Exception as e:
@@ -148,16 +180,41 @@ async def upload_file(session_id: str, file_id: str, filename: str, request: Req
 
 # 其他基础路由
 import socket
+
 @app.get("/get_ip")
 async def get_ip():
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        s.connect(('8.8.8.8', 80))
-        ip = s.getsockname()[0]
-    except Exception:
-        ip = '127.0.0.1'
-    finally:
-        s.close()
+    hostname = socket.gethostname()
+    all_ips = socket.gethostbyname_ex(hostname)[2]
+    
+    log("DEBUG", f"=== 取本机IP调试信息 ===", force=True)
+    log("DEBUG", f"本机主机名: {hostname}", force=True)
+    log("DEBUG", f"所有绑定的 IPv4 地址: {all_ips}", force=True)
+    
+    # 智能过滤策略：优先选择常见的家用局域网网段 (192.168.x.x, 10.x.x.x)
+    # 并且排除掉本地环回 (127.) 和一些常见的虚拟/代理网段 (198.18 等)
+    valid_ips = [
+        ip for ip in all_ips 
+        if ip.startswith("192.168.") or ip.startswith("10.") or (ip.startswith("172.") and 16 <= int(ip.split(".")[1]) <= 31)
+    ]
+    
+    if valid_ips:
+        # 如果找到局域网 IP，直接取第一个
+        ip = valid_ips[0]
+        log("DEBUG", f"智能匹配到的真实局域网 IP: {ip}", force=True)
+    else:
+        # 回退策略：如果以上都不中，用通用的 8.8.8.8 探测
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(('8.8.8.8', 80))
+            ip = s.getsockname()[0]
+            log("DEBUG", f"基于 8.8.8.8 路由探测到的推荐 IP: {ip}", force=True)
+        except Exception as e:
+            ip = '127.0.0.1'
+            log("DEBUG", f"探测 IP 失败, 回退到 127.0.0.1: {e}", force=True)
+        finally:
+            s.close()
+            
+    log("DEBUG", f"========================", force=True)
     return {"ip": f"http://{ip}:8000"}
 
 @app.get("/")

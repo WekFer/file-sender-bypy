@@ -31,7 +31,7 @@ class WebViewAPI:
         root.destroy()
         return folder if folder else None
 
-    def select_files_to_send(self, target_id, my_name):
+    def select_files_to_send(self, target_id, my_name, my_id):
         """点击发送按钮时弹出文件选择"""
         root = tk.Tk()
         root.withdraw()
@@ -49,7 +49,7 @@ class WebViewAPI:
             
             # 初始化 session
             transfer_sessions[session_id] = {
-                "sender": "SERVER_PC", # 表示服务端直发
+                "sender": my_id, # 表示服务端直发
                 "target": target_id,
                 "files": file_meta,
                 "save_dir": None
@@ -59,7 +59,9 @@ class WebViewAPI:
             payload = {
                 "type": "request_transfer",
                 "session_id": session_id,
-                "files": file_meta
+                "files": file_meta,
+                "sender_id": my_id,
+                "sender_name": my_name
             }
             
             # 线程安全的异步调用

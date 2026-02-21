@@ -1,220 +1,566 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <title>File Sender ByPy</title>
     <script src="/static/qrcode.min.js"></script>
     <style>
-        :root { --bg: #0a0a0a; --card: #2a2a2a; --text: #fff; --theme: #3498db; --self: #2ecc71; }
-        body, html { margin: 0; padding: 0; height: 100%; font-family: sans-serif; background: var(--bg); color: var(--text); overflow: hidden; }
-        body { display: flex; flex-direction: column; }
-        header { height: 60px; display: flex; align-items: center; justify-content: center; background: #111; z-index: 10; }
-        #qr-btn { padding: 8px 16px; border-radius: 8px; border: 1px solid var(--text); background: #1a1a1a; color: var(--text); cursor: pointer; }
-        main { flex: 1; display: grid; grid-template-rows: repeat(auto-fill, minmax(100px, 1fr)); padding: 10px 20px; gap: 10px; overflow-y: auto; overflow-x: hidden; }
-        .device-card { border-radius: 15px; background: var(--card); display: flex; align-items: center; justify-content: center; font-size: 1.1rem; cursor: pointer; transition: 0.2s; border: 4px solid transparent; text-align: center; white-space: pre-wrap; }
-        .device-card:hover { filter: brightness(1.2); }
-        .device-other { border-color: var(--theme); }
-        .device-self { border-color: var(--self); margin-top: auto; }
-        .drag-over { background: #444 !important; border-color: #f1c40f !important; border-style: dashed; }
-        footer { height: 40px; display: flex; justify-content: space-between; align-items: center; padding: 0 20px; background: #111; font-size: 0.8rem; color: #888; }
-        #qr-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.8); backdrop-filter: blur(8px); z-index: 100; flex-direction: column; align-items: center; justify-content: center; }
-        #qrcode { padding: 15px; background: #fff; border-radius: 10px; }
-        input[type="file"] { display: none; }
+        :root {
+            --bg: #0a0a0a;
+            --card: #2a2a2a;
+            --text: #fff;
+            --theme: #3498db;
+            --self: #2ecc71;
+        }
+
+        body,
+        html {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            font-family: sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            overflow: hidden;
+        }
+
+        body {
+            display: flex;
+            flex-direction: column;
+        }
+
+        header {
+            height: 50px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 20px;
+            background: #111;
+            z-index: 10;
+            user-select: none;
+        }
+
+        #theme-btn {
+            background: transparent;
+            border: none;
+            color: var(--text);
+            cursor: pointer;
+            font-size: 1.2rem;
+            padding: 5px;
+        }
+
+        #app-body {
+            flex: 1;
+            display: grid;
+            grid-template-rows: repeat(var(--display-num), 1fr);
+            gap: 10px;
+            padding: 10px 20px;
+            min-height: 0;
+            box-sizing: border-box;
+        }
+
+        #others-wrapper {
+            grid-row: span var(--others-rows);
+            display: flex;
+            gap: 10px;
+            min-height: 0;
+        }
+
+        #others-list {
+            flex: 1;
+            display: grid;
+            grid-template-rows: repeat(var(--others-rows), 1fr);
+            gap: 10px;
+            min-height: 0;
+        }
+
+        #controls-sidebar {
+            width: 0;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            gap: 30px;
+            transition: width 0.3s ease;
+        }
+
+        #controls-sidebar.active {
+            width: 40px;
+        }
+
+        .triangle-btn {
+            font-size: 24px;
+            cursor: pointer;
+            user-select: none;
+            color: var(--theme);
+            transition: color 0.2s;
+            padding: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .triangle-btn.disabled {
+            color: #444;
+            cursor: not-allowed;
+        }
+
+        #self-wrapper {
+            grid-row: span 1;
+            display: flex;
+            min-height: 0;
+        }
+
+        .device-card {
+            border-radius: 12px;
+            background: var(--card);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.1rem;
+            cursor: pointer;
+            transition: 0.2s;
+            border: 2px solid transparent;
+            text-align: center;
+            white-space: pre-wrap;
+            width: 100%;
+            height: 100%;
+            box-sizing: border-box;
+            user-select: none;
+            position: relative;
+            overflow: hidden;
+            z-index: 1;
+        }
+
+        /* 进度条背景层 */
+        .device-card::before {
+            content: '';
+            position: absolute;
+            left: 0;
+            top: 0;
+            bottom: 0;
+            background: rgba(52, 152, 219, 0.3);
+            /* 蓝色半透明 */
+            width: var(--progress, 0%);
+            z-index: -1;
+            transition: width 0.3s linear;
+        }
+
+        .device-other {
+            border-color: var(--theme);
+        }
+
+        .device-self {
+            border-color: var(--self);
+        }
+
+        .drag-over {
+            background: #444 !important;
+            border-color: #f1c40f !important;
+            border-style: dashed;
+        }
+
+        footer {
+            height: 40px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 0 20px;
+            background: #111;
+            font-size: 0.8rem;
+            color: #ccc;
+            flex-shrink: 0;
+            user-select: none;
+            overflow: hidden;
+            white-space: nowrap;
+        }
+
+        #op-status {
+            flex: 1;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            margin-right: 15px;
+        }
+
+        #net-status {
+            flex-shrink: 0;
+            white-space: nowrap;
+        }
+
+        #qr-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.8);
+            backdrop-filter: blur(8px);
+            z-index: 100;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+
+        #qrcode {
+            padding: 15px;
+            background: #fff;
+            border-radius: 10px;
+            border: 4px solid var(--self);
+        }
+
+        input[type="file"] {
+            display: none;
+        }
     </style>
 </head>
+
 <body ondragover="event.preventDefault()" ondrop="event.preventDefault()">
-    <header><button id="qr-btn">📡 显示二维码</button></header>
-    <main id="container"></main>
+    <header>
+        <div style="flex:1"></div>
+        <div style="font-weight: bold; font-size: 1.1rem; text-align: center;">File Sender</div>
+        <div style="flex:1; display:flex; justify-content:flex-end;">
+            <button id="theme-btn" title="切换主题(占位)">🌓</button>
+        </div>
+    </header>
+
+    <main id="app-body">
+        <div id="others-wrapper">
+            <div id="others-list"></div>
+            <div id="controls-sidebar">
+                <div id="btn-up" class="triangle-btn">▲</div>
+                <div id="btn-down" class="triangle-btn">▼</div>
+            </div>
+        </div>
+        <div id="self-wrapper"></div>
+    </main>
+
     <input type="file" id="file-input" multiple>
-    
+
     <div id="qr-overlay" onclick="this.style.display='none'">
         <div id="qrcode" onclick="event.stopPropagation()"></div>
+        <div style="margin-top: 20px; color: white;">让其他设备扫描此二维码</div>
     </div>
-    
-    <footer><div>Simple File Sender</div><div id="status">连接中...</div></footer>
 
-<script>
-    const container = document.getElementById('container');
-    const status = document.getElementById('status');
-    const fileInput = document.getElementById('file-input');
-    
-    const myId = Math.random().toString(36).substr(2, 9);
-    let socket = null, lastDevCount = 0;
-    
-    function log(m) { status.innerText = m; console.log(m); }
-    function genId() { return Math.random().toString(36).substr(2, 9); }
-    
-    function getDeviceType() {
-        if (window.pywebview) return "💻 服务端(PC)";
-        const ua = navigator.userAgent;
-        if (/iPad|MacIntel/.test(ua) && navigator.maxTouchPoints > 0) return "🍎 iPad";
-        if (/iPhone/.test(ua)) return "📱 iPhone";
-        if (/Android/.test(ua)) return "🤖 安卓";
-        return "💻 网页端";
-    }
+    <footer>
+        <div id="op-status">系统已准备绪</div>
+        <div id="net-status">已断开，重连中</div>
+    </footer>
 
-    // 初始化二维码
-    fetch('/get_ip').then(r => r.json()).then(d => {
-        new QRCode(document.getElementById("qrcode"), { text: d.ip, width: 200, height: 200 });
-        document.getElementById('qr-btn').onclick = () => document.getElementById('qr-overlay').style.display='flex';
-    });
+    <script>
+        const DISPLAY_NUM = 4;
+        document.documentElement.style.setProperty('--display-num', DISPLAY_NUM);
+        document.documentElement.style.setProperty('--others-rows', DISPLAY_NUM - 1);
 
-    function connect() {
-        const type = encodeURIComponent(getDeviceType());
-        socket = new WebSocket(`ws://${location.host}/ws/${myId}?device_type=${type}`);
-        
-        socket.onopen = () => log("✅ 已连接");
-        socket.onclose = () => { log("❌ 断开连接，重试中"); setTimeout(connect, 2000); };
-        
-        socket.onmessage = async (e) => {
-            const d = JSON.parse(e.data);
-            
-            // 刷新设备列表
-            if (d.type === 'device_list') {
-                render(d.devices, d.your_id);
-                // 需求：新设备连接时自动关闭二维码
-                if (d.devices.length > lastDevCount) document.getElementById('qr-overlay').style.display='none';
-                lastDevCount = d.devices.length;
+        const opStatus = document.getElementById('op-status');
+        const netStatus = document.getElementById('net-status');
+        const fileInput = document.getElementById('file-input');
+
+        const othersList = document.getElementById('others-list');
+        const selfWrapper = document.getElementById('self-wrapper');
+        const controls = document.getElementById('controls-sidebar');
+        const btnUp = document.getElementById('btn-up');
+        const btnDown = document.getElementById('btn-down');
+
+        const myId = Math.random().toString(36).substr(2, 9);
+        let socket = null, lastDevCount = 0;
+
+        let otherDevices = [];
+        let myDevice = null;
+        let listOffset = 0;
+
+        // 进度与网速计算相关存储
+        let lastLoadedBytes = 0;
+        let lastTime = 0;
+
+        function formatSpeed(bps) {
+            if (!bps || bps <= 0) return "0 KB/s";
+            if (bps > 1024 * 1024) return (bps / (1024 * 1024)).toFixed(1) + " MB/s";
+            return (bps / 1024).toFixed(1) + " KB/s";
+        }
+
+        function logOp(m) { opStatus.innerText = m; console.log("[OP]", m); }
+        function logNet(m) { netStatus.innerText = m; console.log("[NET]", m); }
+
+        function genId() { return Math.random().toString(36).substr(2, 9); }
+        function getDeviceType() {
+            if (window.pywebview) return "💻 服务端(PC)";
+            const ua = navigator.userAgent;
+            if (/iPad|MacIntel/.test(ua) && navigator.maxTouchPoints > 0) return "🍎 iPad";
+            if (/iPhone/.test(ua)) return "📱 iPhone";
+            if (/Android/.test(ua)) return "🤖 安卓";
+            return "💻 网页端";
+        }
+
+        fetch('/get_ip').then(r => r.json()).then(d => {
+            new QRCode(document.getElementById("qrcode"), { text: d.ip, width: 200, height: 200 });
+        });
+
+        btnUp.onclick = () => { if (!btnUp.classList.contains('disabled')) { listOffset--; updateUI(); } };
+        btnDown.onclick = () => { if (!btnDown.classList.contains('disabled')) { listOffset++; updateUI(); } };
+
+        // 获取对应的设备卡片节点
+        function getDeviceCard(targetId) {
+            const wrap = targetId === myId ? selfWrapper : othersList;
+            return Array.from(wrap.children).find(el => el.dataset.id === targetId);
+        }
+
+        function updateCardProgress(targetId, isSending, current, total) {
+            const card = getDeviceCard(targetId);
+            if (!card) return;
+
+            let pct = (current / total) * 100;
+            if (pct > 100) pct = 100;
+
+            card.style.setProperty('--progress', `${pct}%`);
+            card.innerText = `${isSending ? '正在发送' : '正在接收'}\n${pct.toFixed(0)}%`;
+        }
+
+        function clearCardProgress(targetId) {
+            const card = getDeviceCard(targetId);
+            if (!card) return;
+            card.style.setProperty('--progress', `0%`);
+
+            // 恢复原有名称
+            if (targetId === myId && myDevice) {
+                card.innerText = `${myDevice.name}\n${myDevice.type} (本设备)\n点击显示二维码`;
+            } else {
+                const dev = otherDevices.find(x => x.id === targetId);
+                if (dev) card.innerText = `${dev.name}\n${dev.type}`;
             }
-            
-            // 阶段 1：收到发送请求，询问是否接收
-            else if (d.type === 'request_transfer') {
-                log(`收到来自 ${d.sender_name} 的请求`);
-                
-                let accepted = false;
-                let saveDir = null;
+        }
 
-                if (window.pywebview) {
-                    saveDir = await window.pywebview.api.ask_save_folder(d.sender_name, d.files.length);
-                    accepted = !!saveDir; 
-                } else {
-                    accepted = confirm(`${d.sender_name} 发来 ${d.files.length} 个文件，是否接收？`);
+        function updateUI() {
+            const visibleCount = DISPLAY_NUM - 1;
+            const maxOffset = Math.max(0, otherDevices.length - visibleCount);
+
+            if (listOffset < 0) listOffset = 0;
+            if (listOffset > maxOffset) listOffset = maxOffset;
+
+            if (otherDevices.length > visibleCount) {
+                controls.classList.add('active');
+                btnUp.classList.toggle('disabled', listOffset === 0);
+                btnDown.classList.toggle('disabled', listOffset === maxOffset);
+            } else { controls.classList.remove('active'); }
+
+            const visibleDevices = otherDevices.slice(listOffset, listOffset + visibleCount);
+
+            othersList.innerHTML = '';
+            visibleDevices.forEach((dev) => {
+                const el = document.createElement('div');
+                el.className = 'device-card device-other';
+                el.dataset.id = dev.id;
+                el.innerText = `${dev.name}\n${dev.type}`;
+                el.onclick = () => onDeviceClick(dev.id);
+
+                el.ondragover = (e) => { e.preventDefault(); el.classList.add('drag-over'); };
+                el.ondragleave = () => el.classList.remove('drag-over');
+                el.ondrop = (e) => {
+                    e.preventDefault();
+                    el.classList.remove('drag-over');
+                    initTransfer(e.dataTransfer.files, dev.id);
+                };
+                othersList.appendChild(el);
+            });
+
+            selfWrapper.innerHTML = '';
+            if (myDevice) {
+                const el = document.createElement('div');
+                el.className = 'device-card device-self';
+                el.dataset.id = myId;
+                el.innerText = `${myDevice.name}\n${myDevice.type} (本设备)\n点击显示二维码`;
+                el.onclick = () => document.getElementById('qr-overlay').style.display = 'flex';
+                selfWrapper.appendChild(el);
+            }
+        }
+
+        // 使用 XHR 以捕获流式进度
+        function uploadFileXHR(url, fileObj, targetId) {
+            return new Promise((resolve, reject) => {
+                const xhr = new XMLHttpRequest();
+                logOp(`正在发送: ${fileObj.name}`);
+                logNet(`速度: 计算中...`);
+
+                lastLoadedBytes = 0;
+                lastTime = Date.now();
+
+                xhr.upload.onprogress = (e) => {
+                    if (e.lengthComputable) {
+                        const now = Date.now();
+                        const dt = (now - lastTime) / 1000.0;
+                        if (dt >= 0.5) {
+                            const speed = (e.loaded - lastLoadedBytes) / dt;
+                            logNet(`速度: ${formatSpeed(speed)}`);
+                            lastLoadedBytes = e.loaded;
+                            lastTime = now;
+                        }
+                        updateCardProgress(targetId, true, e.loaded, fileObj.size);
+                    }
+                };
+
+                xhr.onload = () => {
+                    if (xhr.status >= 200 && xhr.status < 300) resolve();
+                    else reject(new Error(xhr.statusText));
+                };
+                xhr.onerror = () => reject(new Error("网络错误"));
+
+                xhr.open('POST', url);
+                xhr.setRequestHeader('Content-Length', fileObj.size);
+                xhr.send(fileObj);
+            });
+        }
+
+        function connect() {
+            const type = encodeURIComponent(getDeviceType());
+            socket = new WebSocket(`ws://${location.host}/ws/${myId}?device_type=${type}`);
+
+            socket.onopen = () => { logNet("🌐 已连接"); logOp("系统已准备就绪"); };
+            socket.onclose = () => { logNet("🚫 已断开，重连中..."); setTimeout(connect, 2000); };
+
+            socket.onmessage = async (e) => {
+                const d = JSON.parse(e.data);
+
+                if (d.type === 'device_list') {
+                    otherDevices = d.devices.filter(x => x.id !== d.your_id);
+                    myDevice = d.devices.find(x => x.id === d.your_id);
+
+                    if (d.devices.length > lastDevCount) document.getElementById('qr-overlay').style.display = 'none';
+                    lastDevCount = d.devices.length;
+
+                    const visibleCount = DISPLAY_NUM - 1;
+                    listOffset = Math.max(0, otherDevices.length - visibleCount);
+                    updateUI();
                 }
 
-                if (accepted) {
-                    socket.send(JSON.stringify({ 
-                        type: 'accept_transfer', 
-                        target_id: d.sender_id, 
-                        session_id: d.session_id,
-                        save_dir: saveDir 
-                    }));
-                    
-                    // 修复 4：如果接收方是电脑 (有 saveDir)，电脑绝不能发起 GET 下载请求，只管等本地写入完毕即可。
-                    if (saveDir) {
-                        log("电脑端已确认路径，等待对方传输...");
+                else if (d.type === 'request_transfer') {
+                    logOp(`来自 ${d.sender_name}，等待您确认...`);
+
+                    let accepted = false;
+                    let saveDir = null;
+
+                    if (window.pywebview) {
+                        saveDir = await window.pywebview.api.ask_save_folder(d.sender_name, d.files.length);
+                        accepted = !!saveDir;
                     } else {
-                        log("已同意接收，开始下载...");
-                        // 手机端/网页端才需要主动发起 GET 去拉取流
-                        for (let f of d.files) {
-                            await new Promise(r => setTimeout(r, 200)); 
-                            const a = document.createElement('a');
-                            a.href = `/download/${d.session_id}/${f.id}?filename=${encodeURIComponent(f.name)}`;
-                            a.download = f.name;
-                            document.body.appendChild(a);
-                            a.click();
-                            document.body.removeChild(a);
-                        }
+                        accepted = confirm(`${d.sender_name} 发来 ${d.files.length} 个文件，是否接收？`);
                     }
-                } else {
-                    log("已拒绝接收");
-                }
-            }
-            
-            // 阶段 2：服务器通知发送方可以开始 POST 推流了
-            else if (d.type === 'start_upload') {
-                const fileObj = window._pendingFiles[d.file_id];
-                const sessionId = d.session_id || window._currentSession;
-                if (fileObj) {
-                    log(`正在上传: ${fileObj.name}`);
-                    try {
-                        const res = await fetch(`/upload/${sessionId}/${d.file_id}?filename=${encodeURIComponent(fileObj.name)}`, {
-                            method: 'POST',
-                            body: fileObj 
-                        });
-                        if(res.ok) {
-                            log(`✅ 上传完成: ${fileObj.name}`);
+
+                    if (accepted) {
+                        socket.send(JSON.stringify({
+                            type: 'accept_transfer',
+                            target_id: d.sender_id,
+                            session_id: d.session_id,
+                            save_dir: saveDir
+                        }));
+
+                        if (saveDir) {
+                            logOp("电脑端已确认路径，等待对方传输...");
                         } else {
-                            log(`❌ 上传报错: ${res.statusText}`);
+                            logOp("开始下载文件流...");
+                            for (let f of d.files) {
+                                await new Promise(r => setTimeout(r, 200));
+                                const a = document.createElement('a');
+                                a.href = `/download/${d.session_id}/${f.id}?filename=${encodeURIComponent(f.name)}`;
+                                a.download = f.name;
+                                document.body.appendChild(a);
+                                a.click();
+                                document.body.removeChild(a);
+                            }
                         }
-                    } catch (err) {
-                        console.error(err);
-                        log(`❌ 上传失败: ${fileObj.name}`);
+                    } else {
+                        logOp("您已拒绝接收文件");
                     }
                 }
-            }
-        };
-    }
 
-    // 触发发送文件流程
-    async function initTransfer(files, targetId) {
-        if (!files || files.length === 0) return;
-        
-        const session_id = genId();
-        window._currentSession = session_id;
-        window._pendingFiles = {}; // { file_id: FileObject }
-        
-        const fileMeta = Array.from(files).map(f => {
-            const fid = genId();
-            window._pendingFiles[fid] = f;
-            return { id: fid, name: f.name, size: f.size };
-        });
+                else if (d.type === 'start_upload') {
+                    const fileObj = window._pendingFiles[d.file_id];
+                    const sessionId = d.session_id || window._currentSession;
+                    if (fileObj) {
+                        try {
+                            const url = `/upload/${sessionId}/${d.file_id}?filename=${encodeURIComponent(fileObj.name)}`;
+                            await uploadFileXHR(url, fileObj, d.target_id || window._currentTarget);
+                        } catch (err) {
+                            console.error(err);
+                            logOp(`❌ 发送失败: ${fileObj.name}`);
+                            clearCardProgress(window._currentTarget);
+                        }
+                    }
+                }
 
-        // 告诉对方我要发文件了
-        socket.send(JSON.stringify({
-            type: 'request_transfer',
-            target_id: targetId,
-            session_id: session_id,
-            files: fileMeta
-        }));
-        
-        log("已发送请求，等待对方同意...");
-    }
+                // 处理接收相关的服务端广播
+                else if (d.type === 'transfer_progress') {
+                    const dtNow = Date.now();
 
-    // 点击设备卡片
-    async function onDeviceClick(tid) {
-        if (window.pywebview) {
-            // PC端点击走 Native 对话框
-            await window.pywebview.api.select_files_to_send(tid, "SERVER_PC");
-        } else {
-            // 手机端点击唤起系统相册/文件
-            fileInput.onchange = (e) => initTransfer(e.target.files, tid);
-            fileInput.click();
-        }
-    }
+                    if (d.finished) {
+                        if (d.sender_id === myId) {
+                            logOp(`✅ 文件发送成功: ${d.filename}`);
+                        } else {
+                            logOp(`🎉 接收完成: ${d.filename}`);
+                        }
+                        logNet(`🌐 已连接`);
 
-    // 渲染设备列表
-    function render(devs, myVid) {
-        container.innerHTML = '';
-        const others = devs.filter(x => x.id !== myVid);
-        
-        others.forEach((dev) => {
-            const el = document.createElement('div');
-            el.className = 'device-card device-other';
-            el.innerText = `${dev.name}\n${dev.type}`;
-            el.onclick = () => onDeviceClick(dev.id);
-            
-            // 支持拖拽发送
-            el.ondragover = (e) => { e.preventDefault(); el.classList.add('drag-over'); };
-            el.ondragleave = () => el.classList.remove('drag-over');
-            el.ondrop = (e) => { 
-                e.preventDefault(); 
-                el.classList.remove('drag-over'); 
-                initTransfer(e.dataTransfer.files, dev.id); // 拖拽统一走 JS 流式上传
+                        // 恢复图标显示
+                        if (window._currentTarget) clearCardProgress(window._currentTarget);
+                        clearCardProgress(d.sender_id);
+
+                    } else {
+                        // 如果我是纯接收方（或者接收了别人的文件），依靠服务器广播推算进度
+                        if (d.sender_id !== myId) {
+                            updateCardProgress(d.sender_id, false, d.loaded, d.total);
+                            logOp(`📥 正在接收: ${d.filename}`);
+
+                            if (!window._recvLast) window._recvLast = { loaded: 0, time: dtNow };
+                            const dt = (dtNow - window._recvLast.time) / 1000;
+                            if (dt >= 0.5) {
+                                const speed = (d.loaded - window._recvLast.loaded) / dt;
+                                logNet(`速度: ${formatSpeed(speed)}`);
+                                window._recvLast = { loaded: d.loaded, time: dtNow };
+                            }
+                        }
+                    }
+                }
             };
-            container.appendChild(el);
-        });
-
-        const me = devs.find(x => x.id === myVid);
-        if (me) {
-            const el = document.createElement('div');
-            el.className = 'device-card device-self';
-            el.innerText = `${me.name}\n${me.type} (我)`;
-            container.appendChild(el);
         }
-    }
 
-    connect();
-</script>
+        async function initTransfer(files, targetId) {
+            if (!files || files.length === 0) return;
+
+            const session_id = genId();
+            window._currentSession = session_id;
+            window._currentTarget = targetId;
+            window._pendingFiles = {};
+
+            const fileMeta = Array.from(files).map(f => {
+                const fid = genId();
+                window._pendingFiles[fid] = f;
+                return { id: fid, name: f.name, size: f.size };
+            });
+
+            socket.send(JSON.stringify({
+                type: 'request_transfer',
+                target_id: targetId,
+                session_id: session_id,
+                files: fileMeta
+            }));
+
+            logOp("已发送请求，等待对方同意...");
+        }
+
+        async function onDeviceClick(tid) {
+            if (window.pywebview) {
+                window._currentTarget = tid;
+                const senderName = myDevice ? myDevice.name : "电脑端";
+                await window.pywebview.api.select_files_to_send(tid, senderName, myId);
+            } else {
+                fileInput.onchange = (e) => initTransfer(e.target.files, tid);
+                fileInput.click();
+            }
+        }
+
+        connect();
+    </script>
 </body>
+
 </html>
