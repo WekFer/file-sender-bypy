@@ -190,6 +190,23 @@
         #net-status {
             flex-shrink: 0;
             white-space: nowrap;
+            display: flex;
+            align-items: center;
+        }
+
+        .speed-label {
+            color: #888;
+            margin-right: 4px;
+        }
+
+        .speed-value {
+            display: inline-block;
+            min-width: 80px;
+            /* 预留足够宽度给 "999.9 MB/s" */
+            text-align: right;
+            /* 使用 tabular-nums 让数字等宽，防止抖动 */
+            font-variant-numeric: tabular-nums;
+            font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
         }
 
         #qr-overlay {
@@ -245,8 +262,10 @@
     </div>
 
     <footer>
-        <div id="op-status">系统已准备绪</div>
-        <div id="net-status">已断开，重连中</div>
+        <div id="op-status">系统已准备就绪</div>
+        <div id="net-status">
+            <span id="net-label">已断开，重连中</span>
+        </div>
     </footer>
 
     <script>
@@ -282,16 +301,37 @@
         }
 
         function logOp(m) { opStatus.innerText = m; console.log("[OP]", m); }
-        function logNet(m) { netStatus.innerText = m; console.log("[NET]", m); }
+        function logNet(m, isSpeed = false) {
+            if (!isSpeed) {
+                netStatus.innerHTML = `<span id="net-label">${m}</span>`;
+            } else {
+                netStatus.innerHTML = `<span class="speed-label">速度:</span><span class="speed-value">${m}</span>`;
+            }
+            console.log("[NET]", m);
+        }
 
         function genId() { return Math.random().toString(36).substr(2, 9); }
         function getDeviceType() {
-            if (window.pywebview) return "💻 服务端(PC)";
+            if (window.pywebview) return "💻 桌面客户端";
             const ua = navigator.userAgent;
-            if (/iPad|MacIntel/.test(ua) && navigator.maxTouchPoints > 0) return "🍎 iPad";
+
+            // iPadOS 13+ 默认请求桌面网站，UA 显示为 MacIntel
+            if (/iPad/.test(ua) || (/Macintosh|MacIntel/.test(ua) && navigator.maxTouchPoints > 0)) return "🍎 iPad";
             if (/iPhone/.test(ua)) return "📱 iPhone";
-            if (/Android/.test(ua)) return "🤖 安卓";
-            return "💻 网页端";
+            if (/Android/.test(ua)) return "🤖 安卓手机/平板";
+
+            // PC 浏览器检测
+            let browser = "网页端";
+            if (/Edg/.test(ua)) browser = "Edge 网页端";
+            else if (/Chrome/.test(ua)) browser = "Chrome 网页端";
+            else if (/Safari/.test(ua) && !/Chrome/.test(ua)) browser = "Safari 网页端";
+            else if (/Firefox/.test(ua)) browser = "Firefox 网页端";
+
+            if (/Windows/.test(ua)) return `🪟 Windows (${browser})`;
+            if (/Macintosh/.test(ua)) return `🍎 Mac (${browser})`;
+            if (/Linux/.test(ua)) return `🐧 Linux (${browser})`;
+
+            return `🌐 ${browser}`;
         }
 
         fetch('/get_ip').then(r => r.json()).then(d => {
@@ -307,15 +347,32 @@
             return Array.from(wrap.children).find(el => el.dataset.id === targetId);
         }
 
-        function updateCardProgress(targetId, isSending, current, total) {
+        function updateCardProgress(targetId, isSending, current, total, filesFinished, filesTotal) {
             const card = getDeviceCard(targetId);
             if (!card) return;
 
-            let pct = (current / total) * 100;
-            if (pct > 100) pct = 100;
+            let fFinished = filesFinished || 0;
+            let fTotal = filesTotal || 1;
 
-            card.style.setProperty('--progress', `${pct}%`);
-            card.innerText = `${isSending ? '正在发送' : '正在接收'}\n${pct.toFixed(0)}%`;
+            // 001 / 003
+            const padF = (num) => String(num).padStart(3, '0');
+            const finishedStr = padF(fFinished);
+            const totalStr = padF(fTotal);
+
+            // 计算目前为止的总字节进度 (只是为了平滑动画，使用当前文件进度映射到当前等分)
+            const fraction = total > 0 ? (current / total) : 0;
+            const singleFilePct = 100 / fTotal;
+            const basePct = fFinished * singleFilePct;
+            let displayPct = basePct + (fraction * singleFilePct);
+            if (displayPct > 100) displayPct = 100;
+
+            card.style.setProperty('--progress', `${displayPct}%`);
+
+            if (fTotal > 1) {
+                card.innerHTML = `正在${isSending ? '发送' : '接收'}<br><span style="font-family: 'Consolas', 'Monaco', 'Courier New', monospace;">( ${finishedStr} / ${totalStr} )</span>`;
+            } else {
+                card.innerHTML = `正在${isSending ? '发送' : '接收'}`;
+            }
         }
 
         function clearCardProgress(targetId) {
@@ -392,11 +449,11 @@
                         const dt = (now - lastTime) / 1000.0;
                         if (dt >= 0.5) {
                             const speed = (e.loaded - lastLoadedBytes) / dt;
-                            logNet(`速度: ${formatSpeed(speed)}`);
+                            logNet(formatSpeed(speed), true);
                             lastLoadedBytes = e.loaded;
                             lastTime = now;
                         }
-                        updateCardProgress(targetId, true, e.loaded, fileObj.size);
+                        updateCardProgress(targetId, true, e.loaded, fileObj.size, window._finishedFiles, window._totalFiles);
                     }
                 };
 
@@ -434,7 +491,13 @@
                     updateUI();
                 }
 
+                else if (d.type === 'transfer_error') {
+                    alert(d.message);
+                    logOp(`❌ ${d.message}`);
+                }
+
                 else if (d.type === 'request_transfer') {
+                    window._totalFiles = d.files ? d.files.length : 1;
                     logOp(`来自 ${d.sender_name}，等待您确认...`);
 
                     let accepted = false;
@@ -455,19 +518,15 @@
                             save_dir: saveDir
                         }));
 
+                        window._currentSession = d.session_id;
+                        window._finishedFiles = 0;
+
                         if (saveDir) {
                             logOp("电脑端已确认路径，等待对方传输...");
                         } else {
-                            logOp("开始下载文件流...");
-                            for (let f of d.files) {
-                                await new Promise(r => setTimeout(r, 200));
-                                const a = document.createElement('a');
-                                a.href = `/download/${d.session_id}/${f.id}?filename=${encodeURIComponent(f.name)}`;
-                                a.download = f.name;
-                                document.body.appendChild(a);
-                                a.click();
-                                document.body.removeChild(a);
-                            }
+                            logOp("正在准备下载...");
+                            window._downloadQueue = [...d.files];
+                            triggerNextDownload();
                         }
                     } else {
                         logOp("您已拒绝接收文件");
@@ -494,28 +553,35 @@
                     const dtNow = Date.now();
 
                     if (d.finished) {
-                        if (d.sender_id === myId) {
-                            logOp(`✅ 文件发送成功: ${d.filename}`);
+                        window._finishedFiles = (window._finishedFiles || 0) + 1;
+                        // 这里不再打印单独的完成，只关心最终结束，如果全完成了再清空卡片
+                        if (window._finishedFiles >= window._totalFiles) {
+                            const countTxt = window._totalFiles > 1 ? `（${window._totalFiles}个文件）` : '';
+                            if (d.sender_id === myId) {
+                                logOp(`✅ 发送成功${countTxt}`);
+                            } else {
+                                logOp(`🎉 接收成功${countTxt}`);
+                            }
+                            logNet(`🌐 已连接`);
+                            if (window._currentTarget) clearCardProgress(window._currentTarget);
+                            clearCardProgress(d.sender_id);
                         } else {
-                            logOp(`🎉 接收完成: ${d.filename}`);
+                            // 继续处理手机前端的浏览器自动下载逻辑
+                            if (d.sender_id !== myId && window._downloadQueue && window._downloadQueue.length > 0) {
+                                triggerNextDownload();  // 借由此处的完成事件启动下一个
+                            }
                         }
-                        logNet(`🌐 已连接`);
-
-                        // 恢复图标显示
-                        if (window._currentTarget) clearCardProgress(window._currentTarget);
-                        clearCardProgress(d.sender_id);
-
                     } else {
                         // 如果我是纯接收方（或者接收了别人的文件），依靠服务器广播推算进度
                         if (d.sender_id !== myId) {
-                            updateCardProgress(d.sender_id, false, d.loaded, d.total);
+                            updateCardProgress(d.sender_id, false, d.loaded, d.total, window._finishedFiles, window._totalFiles);
                             logOp(`📥 正在接收: ${d.filename}`);
 
                             if (!window._recvLast) window._recvLast = { loaded: 0, time: dtNow };
                             const dt = (dtNow - window._recvLast.time) / 1000;
                             if (dt >= 0.5) {
                                 const speed = (d.loaded - window._recvLast.loaded) / dt;
-                                logNet(`速度: ${formatSpeed(speed)}`);
+                                logNet(formatSpeed(speed), true);
                                 window._recvLast = { loaded: d.loaded, time: dtNow };
                             }
                         }
@@ -524,12 +590,33 @@
             };
         }
 
+        function triggerNextDownload() {
+            if (!window._downloadQueue || window._downloadQueue.length === 0) return;
+            const f = window._downloadQueue.shift();
+            // 让 DOM 休息十毫秒然后触发原生下载以保证浏览器接收到
+            setTimeout(() => {
+                const a = document.createElement('a');
+                a.href = `/download/${window._currentSession}/${f.id}?filename=${encodeURIComponent(f.name)}`;
+                a.download = f.name;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+            }, 10);
+        }
+
         async function initTransfer(files, targetId) {
             if (!files || files.length === 0) return;
+
+            if (files.length > 999) {
+                alert("一次最多只能发送 999 个文件");
+                return;
+            }
 
             const session_id = genId();
             window._currentSession = session_id;
             window._currentTarget = targetId;
+            window._totalFiles = files.length;
+            window._finishedFiles = 0;
             window._pendingFiles = {};
 
             const fileMeta = Array.from(files).map(f => {

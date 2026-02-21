@@ -29,12 +29,21 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str, device_type: 
                     data["sender_name"] = manager.active_connections[client_id].get("name", "Unknown")
                 
                 if msg_type == "request_transfer":
+                    files_info = data.get("files", [])
+                    if len(files_info) > 999:
+                        await manager.send_to(client_id, {
+                            "type": "transfer_error",
+                            "message": "一次最多只能发送 999 个文件"
+                        })
+                        continue
+
                     session_id = data.get("session_id")
                     transfer_sessions[session_id] = {
                         "sender": client_id,
                         "target": target_id,
-                        "files": data.get("files", []),
-                        "save_dir": None
+                        "files": files_info,
+                        "save_dir": None,
+                        "current_file_index": 0
                     }
                 
                 elif msg_type == "accept_transfer":
@@ -47,7 +56,9 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str, device_type: 
                         if save_dir:
                             sender_id = transfer_sessions[session_id]["sender"]
                             files = transfer_sessions[session_id].get("files", [])
-                            for f in files:
+                            if files:
+                                f = files[0]
+                                transfer_sessions[session_id]["current_file_index"] = 0
                                 await manager.send_to(sender_id, {
                                     "type": "start_upload",
                                     "file_id": f["id"],
@@ -139,6 +150,23 @@ async def upload_file(session_id: str, file_id: str, filename: str, request: Req
             
             last_broadcast_time = now
 
+    async def trigger_next_upload(is_download=False):
+        """传输完一个文件后，触发下一个文件的传输（如果是PC保存模式）"""
+        if not save_dir:
+            return  # 手机端内存中转由前端驱动接力下载，不需要服务端在此发信
+            
+        current_idx = session.get("current_file_index", 0) + 1
+        session["current_file_index"] = current_idx
+        files = session.get("files", [])
+        
+        if current_idx < len(files):
+            f = files[current_idx]
+            await manager.send_to(sender_id, {
+                "type": "start_upload",
+                "file_id": f["id"],
+                "session_id": session_id
+            })
+
     # 1. 目标是PC，且指定了保存目录
     if save_dir:
         save_path = os.path.join(save_dir, filename)
@@ -151,6 +179,7 @@ async def upload_file(session_id: str, file_id: str, filename: str, request: Req
                     await broadcast_progress(received_bytes)
             
             await broadcast_progress(received_bytes, is_finished=True)
+            await trigger_next_upload()
             return {"status": "ok"}
         except Exception as e:
             log("ERROR", f"写入失败: {e}")
@@ -171,6 +200,7 @@ async def upload_file(session_id: str, file_id: str, filename: str, request: Req
             
         await queue.put(None) # 结束标志
         await broadcast_progress(received_bytes, is_finished=True)
+        # 不调用 trigger_next_upload，因为接收方通过下载流知道完成并在前端接力
         log("STREAM", f"✅ 内存中转完成: {filename}")
         return {"status": "ok"}
     except Exception as e:
