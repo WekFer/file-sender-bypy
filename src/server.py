@@ -23,6 +23,11 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str, device_type: 
             msg_type = data.get("type")
             target_id = data.get("target_id")
             
+            if msg_type == "release_lock":
+                # 手机端前端接力完成后通知释放锁
+                await manager.set_transfer_lock(False, [])
+                continue
+
             if target_id:
                 data["sender_id"] = client_id
                 if client_id in manager.active_connections:
@@ -50,15 +55,20 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str, device_type: 
                     session_id = data.get("session_id")
                     save_dir = data.get("save_dir")
                     if session_id in transfer_sessions:
-                        transfer_sessions[session_id]["save_dir"] = save_dir
+                        session = transfer_sessions[session_id]
+                        session["save_dir"] = save_dir
                         log("SESSION", f"✅ 目标同意接收，保存路径: {save_dir or '内存中转'}")
                         
+                        sender_id = session["sender"]
+                        target_id = session["target"]
+                        # 全局锁定：通知其他无关设备进入忙碌状态
+                        await manager.set_transfer_lock(True, [sender_id, target_id])
+
                         if save_dir:
-                            sender_id = transfer_sessions[session_id]["sender"]
-                            files = transfer_sessions[session_id].get("files", [])
+                            files = session.get("files", [])
                             if files:
                                 f = files[0]
-                                transfer_sessions[session_id]["current_file_index"] = 0
+                                session["current_file_index"] = 0
                                 await manager.send_to(sender_id, {
                                     "type": "start_upload",
                                     "file_id": f["id"],
@@ -69,6 +79,8 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str, device_type: 
                 
     except WebSocketDisconnect:
         manager.disconnect(client_id)
+        # 如果有设备发生意外断线，直接广播强制解除局域网内的传输锁定，防止其他设备永久卡死
+        await manager.set_transfer_lock(False, [])
         await manager.broadcast_devices()
 
 # ----------------- 核心传输流 -----------------
@@ -166,6 +178,9 @@ async def upload_file(session_id: str, file_id: str, filename: str, request: Req
                 "file_id": f["id"],
                 "session_id": session_id
             })
+        else:
+            # 该批次串行全部结束
+            await manager.set_transfer_lock(False, [])
 
     # 1. 目标是PC，且指定了保存目录
     if save_dir:

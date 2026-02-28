@@ -231,6 +231,36 @@
         input[type="file"] {
             display: none;
         }
+
+        #busy-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.4);
+            backdrop-filter: blur(10px);
+            z-index: 200;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .busy-box {
+            background: #222;
+            border: 1px solid #444;
+            padding: 20px 40px;
+            color: #eaeaea;
+            text-align: center;
+            font-size: 1.1rem;
+            line-height: 1.6;
+            border-radius: 8px;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3);
+        }
+
+        .transferring {
+            pointer-events: none !important;
+            opacity: 0.8;
+            cursor: not-allowed !important;
+        }
     </style>
 </head>
 
@@ -261,6 +291,10 @@
         <div style="margin-top: 20px; color: white;">让其他设备扫描此二维码</div>
     </div>
 
+    <div id="busy-overlay">
+        <div class="busy-box">其他设备传输中<br>请等待传输完成</div>
+    </div>
+
     <footer>
         <div id="op-status">系统已准备就绪</div>
         <div id="net-status">
@@ -276,6 +310,7 @@
         const opStatus = document.getElementById('op-status');
         const netStatus = document.getElementById('net-status');
         const fileInput = document.getElementById('file-input');
+        const busyOverlay = document.getElementById('busy-overlay');
 
         const othersList = document.getElementById('others-list');
         const selfWrapper = document.getElementById('self-wrapper');
@@ -494,6 +529,15 @@
                 else if (d.type === 'transfer_error') {
                     alert(d.message);
                     logOp(`❌ ${d.message}`);
+                    document.body.classList.remove('transferring');
+                }
+
+                else if (d.type === 'transfer_lock') {
+                    if (d.locked) {
+                        busyOverlay.style.display = 'flex';
+                    } else {
+                        busyOverlay.style.display = 'none';
+                    }
                 }
 
                 else if (d.type === 'request_transfer') {
@@ -511,6 +555,7 @@
                     }
 
                     if (accepted) {
+                        document.body.classList.add('transferring');
                         socket.send(JSON.stringify({
                             type: 'accept_transfer',
                             target_id: d.sender_id,
@@ -565,6 +610,12 @@
                             logNet(`🌐 已连接`);
                             if (window._currentTarget) clearCardProgress(window._currentTarget);
                             clearCardProgress(d.sender_id);
+                            document.body.classList.remove('transferring');
+                            // 告知服务器释放全局锁
+                            socket.send(JSON.stringify({
+                                type: 'release_lock',
+                                sender_id: d.sender_id
+                            }));
                         } else {
                             // 继续处理手机前端的浏览器自动下载逻辑
                             if (d.sender_id !== myId && window._downloadQueue && window._downloadQueue.length > 0) {
@@ -612,6 +663,7 @@
                 return;
             }
 
+            document.body.classList.add('transferring');
             const session_id = genId();
             window._currentSession = session_id;
             window._currentTarget = targetId;

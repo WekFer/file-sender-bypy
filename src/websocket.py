@@ -47,4 +47,14 @@ class ConnectionManager:
             except Exception as e:
                 log("ERROR", f"发送失败给 {target_id}: {e}")
 
+    async def set_transfer_lock(self, locked: bool, active_ids: list):
+        """通知除参与传输外的所有设备锁定/进入忙碌状态"""
+        msg = {"type": "transfer_lock", "locked": locked}
+        for cid, info in self.active_connections.items():
+            if cid not in active_ids:
+                try:
+                    await info["ws"].send_json(msg)
+                except:
+                    pass
+
 manager = ConnectionManager()
