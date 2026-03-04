@@ -1,15 +1,17 @@
-import asyncio
 from typing import Dict, Any
 
+# ============ 配置项 ============
 DEBUG_MODE = True
-NAMES = ["Alice", "Bob", "Charlie", "Dave", "Eve", "Frank"]
 
-# 存储正在进行的文件传输会话
-# { session_id: { "sender": id, "target": id, "files": [...], "save_dir": str_or_None } }
-transfer_sessions: Dict[str, Any] = {}
+# ============ 导入新模块（向后兼容） ============
+# 设备命名
+from .device.naming import NAMES, get_device_name, get_available_names
 
-# 内存管道池，用于端到端直接中转 { file_id: asyncio.Queue }
-relay_queues: Dict[str, asyncio.Queue] = {}
+# 文件注册
+from .file_registry import local_files, file_registry
 
-# PC本地文件映射池 { file_id: absolute_path } (用于电脑端点击选择的文件)
-local_files: Dict[str, str] = {}
+# 传输会话（使用已有的 TransferManager）
+from .transfer.manager import transfer_sessions, transfer_manager
+
+# 中转队列
+from .relay.queues import relay_queues

@@ -1,7 +1,8 @@
 from fastapi import WebSocket
 from typing import Dict
 from .logger import log
-from .config import NAMES
+from .device.naming import get_device_name
+
 
 class ConnectionManager:
     def __init__(self):
@@ -10,12 +11,12 @@ class ConnectionManager:
     async def connect(self, websocket: WebSocket, client_id: str, device_type: str):
         await websocket.accept()
         used_names = [info["name"] for info in self.active_connections.values()]
-        name = next((n for n in NAMES if n not in used_names), f"Guest-{client_id[:4]}")
-        
+        name = get_device_name(used_names)
+
         self.active_connections[client_id] = {
             "ws": websocket,
             "name": name,
-            "type": device_type
+            "type": device_type,
         }
         log("WS", f"✅ {name} ({device_type}) 已上线 [内部ID: {client_id}]", force=True)
         await self.broadcast_devices()
@@ -28,12 +29,14 @@ class ConnectionManager:
 
     async def broadcast_devices(self):
         device_list = [
-            {"id": cid, "name": info["name"], "type": info["type"]} 
+            {"id": cid, "name": info["name"], "type": info["type"]}
             for cid, info in self.active_connections.items()
         ]
         for cid, info in self.active_connections.items():
             try:
-                await info["ws"].send_json({"type": "device_list", "devices": device_list, "your_id": cid})
+                await info["ws"].send_json(
+                    {"type": "device_list", "devices": device_list, "your_id": cid}
+                )
             except Exception:
                 pass
 
@@ -43,7 +46,10 @@ class ConnectionManager:
             try:
                 await ws.send_json(message)
                 if message.get("type") != "transfer_progress":
-                    log("SIGNAL", f"发送信令 '{message.get('type')}' 到 {self.active_connections[target_id]['name']}")
+                    log(
+                        "SIGNAL",
+                        f"发送信令 '{message.get('type')}' 到 {self.active_connections[target_id]['name']}",
+                    )
             except Exception as e:
                 log("ERROR", f"发送失败给 {target_id}: {e}")
 
@@ -56,5 +62,6 @@ class ConnectionManager:
                     await info["ws"].send_json(msg)
                 except:
                     pass
+
 
 manager = ConnectionManager()
