@@ -382,26 +382,26 @@
             return Array.from(wrap.children).find(el => el.dataset.id === targetId);
         }
 
-        function updateCardProgress(targetId, isSending, current, total, filesFinished, filesTotal) {
+function updateCardProgress(targetId, isSending, transferredBytes, totalSessionSize, filesFinished, filesTotal) {
             const card = getDeviceCard(targetId);
             if (!card) return;
 
-            let fFinished = filesFinished || 0;
-            let fTotal = filesTotal || 1;
-
-            // 001 / 003
-            const padF = (num) => String(num).padStart(3, '0');
-            const finishedStr = padF(fFinished);
-            const totalStr = padF(fTotal);
-
-            // 计算目前为止的总字节进度 (只是为了平滑动画，使用当前文件进度映射到当前等分)
-            const fraction = total > 0 ? (current / total) : 0;
-            const singleFilePct = 100 / fTotal;
-            const basePct = fFinished * singleFilePct;
-            let displayPct = basePct + (fraction * singleFilePct);
+            // 计算进度百分比：已传输字节 / 会话总字节
+            let displayPct = 0;
+            if (totalSessionSize > 0) {
+                displayPct = (transferredBytes / totalSessionSize) * 100;
+            }
             if (displayPct > 100) displayPct = 100;
+            if (displayPct < 0) displayPct = 0;
 
             card.style.setProperty('--progress', `${displayPct}%`);
+
+            // 文件计数显示（序号从1开始）
+            const fFinished = filesFinished || 0;
+            const fTotal = filesTotal || 1;
+            const padF = (num) => String(num).padStart(3, '0');
+            const finishedStr = padF(fFinished + 1);  // +1 使序号从1开始
+            const totalStr = padF(fTotal);
 
             if (fTotal > 1) {
                 card.innerHTML = `正在${isSending ? '发送' : '接收'}<br><span style="font-family: 'Consolas', 'Monaco', 'Courier New', monospace;">( ${finishedStr} / ${totalStr} )</span>`;
@@ -468,7 +468,7 @@
             }
         }
 
-        // 使用 XHR 以捕获流式进度
+// 使用 XHR 以捕获流式进度
         function uploadFileXHR(url, fileObj, targetId) {
             return new Promise((resolve, reject) => {
                 const xhr = new XMLHttpRequest();
@@ -477,18 +477,25 @@
 
                 lastLoadedBytes = 0;
                 lastTime = Date.now();
+                // 记录当前文件在会话中的起始位置（之前的已完成字节数）
+                const bytesBeforeThisFile = window._bytesFinished || 0;
 
                 xhr.upload.onprogress = (e) => {
                     if (e.lengthComputable) {
                         const now = Date.now();
+                        
+                        // 速度计算：每秒更新一次
                         const dt = (now - lastTime) / 1000.0;
-                        if (dt >= 0.5) {
+                        if (dt >= 1.0) {
                             const speed = (e.loaded - lastLoadedBytes) / dt;
                             logNet(formatSpeed(speed), true);
                             lastLoadedBytes = e.loaded;
                             lastTime = now;
                         }
-                        updateCardProgress(targetId, true, e.loaded, fileObj.size, window._finishedFiles, window._totalFiles);
+                        
+                        // 计算已传输的总字节数 = 之前已完成 + 当前文件进度
+                        const transferredBytes = bytesBeforeThisFile + e.loaded;
+                        updateCardProgress(targetId, true, transferredBytes, window._totalSessionSize, window._finishedFiles, window._totalFiles);
                     }
                 };
 
@@ -563,8 +570,13 @@
                             save_dir: saveDir
                         }));
 
-                        window._currentSession = d.session_id;
+window._currentSession = d.session_id;
                         window._finishedFiles = 0;
+                        // 计算接收会话的总字节数
+                        if (d.files) {
+                            window._totalSessionSize = d.files.reduce((sum, f) => sum + (f.size || 0), 0);
+                            window._bytesFinished = 0;
+                        }
 
                         if (saveDir) {
                             logOp("电脑端已确认路径，等待对方传输...");
@@ -597,8 +609,14 @@
                 else if (d.type === 'transfer_progress') {
                     const dtNow = Date.now();
 
-                    if (d.finished) {
+if (d.finished) {
                         window._finishedFiles = (window._finishedFiles || 0) + 1;
+                        // 更新已完成字节数
+                        if (d.bytes_finished !== undefined) {
+                            window._bytesFinished = d.bytes_finished;
+                        } else if (d.total !== undefined) {
+                            window._bytesFinished = (window._bytesFinished || 0) + d.total;
+                        }
                         // 这里不再打印单独的完成，只关心最终结束，如果全完成了再清空卡片
                         if (window._finishedFiles >= window._totalFiles) {
                             const countTxt = window._totalFiles > 1 ? `（${window._totalFiles}个文件）` : '';
@@ -625,12 +643,19 @@
                     } else {
                         // 如果我是纯接收方（或者接收了别人的文件），依靠服务器广播推算进度
                         if (d.sender_id !== myId) {
-                            updateCardProgress(d.sender_id, false, d.loaded, d.total, window._finishedFiles, window._totalFiles);
+                            // 使用服务器返回的会话总大小和已完成字节数
+                            const totalSessionSize = d.total_session_size || (d.total * window._totalFiles);
+                            const bytesFinished = d.bytes_finished || 0;
+                            const transferredBytes = bytesFinished + d.loaded;
+                            if (!window._totalSessionSize && totalSessionSize > 0) window._totalSessionSize = totalSessionSize;
+                            if (!window._bytesFinished && d.bytes_finished !== undefined) window._bytesFinished = d.bytes_finished;
+                            updateCardProgress(d.sender_id, false, transferredBytes, totalSessionSize, window._finishedFiles, window._totalFiles);
                             logOp(`📥 正在接收: ${d.filename}`);
 
-                            if (!window._recvLast) window._recvLast = { loaded: 0, time: dtNow };
+// 速度计算：每秒更新一次
+                            if (!window._recvLast) window._recvLast = { loaded: d.loaded, time: dtNow };
                             const dt = (dtNow - window._recvLast.time) / 1000;
-                            if (dt >= 0.5) {
+                            if (dt >= 1.0) {
                                 const speed = (d.loaded - window._recvLast.loaded) / dt;
                                 logNet(formatSpeed(speed), true);
                                 window._recvLast = { loaded: d.loaded, time: dtNow };
@@ -663,19 +688,24 @@
                 return;
             }
 
-            document.body.classList.add('transferring');
+document.body.classList.add('transferring');
             const session_id = genId();
             window._currentSession = session_id;
             window._currentTarget = targetId;
             window._totalFiles = files.length;
             window._finishedFiles = 0;
             window._pendingFiles = {};
-
+            
+// 计算会话总字节数
+            let totalSessionSize = 0;
             const fileMeta = Array.from(files).map(f => {
+                totalSessionSize += f.size;
                 const fid = genId();
                 window._pendingFiles[fid] = f;
                 return { id: fid, name: f.name, size: f.size };
             });
+            window._totalSessionSize = totalSessionSize;
+            window._bytesFinished = 0;
 
             socket.send(JSON.stringify({
                 type: 'request_transfer',
