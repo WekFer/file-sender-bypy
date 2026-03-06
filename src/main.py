@@ -1,114 +1,103 @@
-import os
-import uuid
+"""
+应用入口模块
+
+纯粹的组装层，负责依赖注入与启动。
+职责：
+1. 初始化 AppState
+2. 挂载 API 路由
+3. 启动 uvicorn 服务器
+4. 启动 Discovery 服务
+5. 启动 WebView
+"""
+
 import asyncio
 import threading
-import tkinter as tk
-from tkinter import filedialog
+from contextlib import asynccontextmanager
+
 import uvicorn
 import webview
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 
-from .server import app
-from .websocket import manager
-from .config import DEBUG_MODE, local_files, transfer_sessions, NAMES
+from .config import DEBUG_MODE
 from .logger import log
-from .discovery import DiscoveryService, DiscoveredDevice
+from .services.discovery_service import DiscoveryService
+from .services.device_service import NAMES
+from .api.rest import router as rest_router
+from .api.websocket import router as ws_router, ws_manager
+from .ui.webview_api import WebViewAPI, get_available_device_name
+
+
+def create_app() -> FastAPI:
+    """
+    创建并配置 FastAPI 应用
+
+    Returns:
+        配置好的 FastAPI 应用
+    """
+    app = FastAPI()
+
+    # CORS 中间件
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    # 挂载路由
+    app.include_router(rest_router)
+    app.include_router(ws_router)
+
+    # 静态文件
+    app.mount("/static", StaticFiles(directory="src/static"), name="static")
+
+    @app.get("/")
+    async def get_index():
+        return FileResponse("src/static/index.html")
+
+    return app
 
 
 def start_server():
+    """在独立线程中启动 uvicorn 服务器"""
+    app = create_app()
     uvicorn.run(
         app, host="0.0.0.0", port=8000, log_level="info" if DEBUG_MODE else "error"
     )
 
 
-class WebViewAPI:
-    def __init__(self):
-        self._loop = None
-
-    def set_loop(self, loop):
-        self._loop = loop
-
-    def ask_save_folder(self, sender_name, file_count):
-        """收到文件时弹出选择目录对话框"""
-        root = tk.Tk()
-        root.withdraw()
-        root.attributes("-topmost", True)
-        folder = filedialog.askdirectory(
-            title=f"{sender_name} 发来 {file_count} 个文件，选择保存位置"
-        )
-        root.destroy()
-        return folder if folder else None
-
-    def select_files_to_send(self, target_id, my_name, my_id):
-        """点击发送按钮时弹出文件选择"""
-        root = tk.Tk()
-        root.withdraw()
-        root.attributes("-topmost", True)
-        files = filedialog.askopenfilenames(title="选择要发送的文件")
-        root.destroy()
-
-        if files:
-            session_id = str(uuid.uuid4())
-            file_meta = []
-            for fpath in files:
-                fid = str(uuid.uuid4())
-                local_files[fid] = fpath  # 注册本地文件映射
-                file_meta.append({"id": fid, "name": os.path.basename(fpath)})
-
-            # 初始化 session
-            transfer_sessions[session_id] = {
-                "sender": my_id,  # 表示服务端直发
-                "target": target_id,
-                "files": file_meta,
-                "save_dir": None,
-            }
-
-            # 发送信令
-            payload = {
-                "type": "request_transfer",
-                "session_id": session_id,
-                "files": file_meta,
-                "sender_id": my_id,
-                "sender_name": my_name,
-            }
-
-            # 线程安全的异步调用
-            if self._loop and self._loop.is_running():
-                asyncio.run_coroutine_threadsafe(
-                    manager.send_to(target_id, payload), self._loop
-                )
-
-            return True
-        return False
-
-
-def main():
-    # 启动 FastAPI 服务线程
+async def main_async():
+    """异步主函数"""
+    # 1. 启动 FastAPI 服务线程
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
 
     server_thread = threading.Thread(target=start_server, daemon=True)
     server_thread.start()
 
-    # 启动 PyWebView
+    # 2. 初始化 WebView API
     api = WebViewAPI()
+    api.set_ws_manager(ws_manager)
 
-    # 在后台不断尝试获取 uvicorn 建立的 event_loop，用于后续跨线程发送 websocket 消息
+    # 3. 捕获 uvicorn 的 event_loop（用于跨线程发送 WebSocket 消息）
     def capture_loop():
         try:
-            loop = asyncio.get_running_loop()
-            api.set_loop(loop)
+            running_loop = asyncio.get_running_loop()
+            api.set_loop(running_loop)
         except RuntimeError:
             threading.Timer(1.0, capture_loop).start()
 
     capture_loop()
 
-    # ============ 局域网自动发现 ============
-    # 获取设备名称（从 NAMES 中获取一个）
-    used_names = [info.get("name", "") for info in manager.active_connections.values()]
-    device_name = next((n for n in NAMES if n not in used_names), "Desktop")
+    # 4. 获取本机设备名称
+    device_name = get_available_device_name()
 
-    # 发现设备时的回调函数
-    async def on_device_discovered(device: DiscoveredDevice):
+    # 5. 设置设备发现回调
+    async def on_device_discovered(device):
         """发现新设备时，主动连接其 WebSocket"""
         target_url = f"ws://{device.ip}:{device.port}/ws/{device.name}?device_type={device.device_type}"
         print(f"[Discovery] Attempting to connect to: {target_url}")
@@ -117,19 +106,17 @@ def main():
             import websockets
 
             ws = await websockets.connect(target_url)
-            # 连接成功后，通知服务器
             print(f"[Discovery] Connected to {device.name}")
         except Exception as e:
             print(f"[Discovery] Failed to connect: {e}")
 
-    # 初始化并启动发现服务
+    # 6. 初始化并启动发现服务
     discovery_service = DiscoveryService(
         on_device_discovered=lambda d: asyncio.run_coroutine_threadsafe(
             on_device_discovered(d), loop
         )
     )
 
-    # 等待服务器启动完成后再启动发现服务
     def start_discovery():
         import time
 
@@ -138,8 +125,8 @@ def main():
 
     discovery_thread = threading.Thread(target=start_discovery, daemon=True)
     discovery_thread.start()
-    # =========================================
 
+    # 7. 启动 WebView
     window = webview.create_window(
         "Simple File Sender (ByPy)",
         "http://localhost:8000",
@@ -156,6 +143,11 @@ def main():
     window.events.closed += on_window_closed
 
     webview.start(debug=DEBUG_MODE)
+
+
+def main():
+    """主入口"""
+    asyncio.run(main_async())
 
 
 if __name__ == "__main__":

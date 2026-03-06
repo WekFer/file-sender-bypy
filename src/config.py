@@ -1,17 +1,22 @@
-from typing import Dict, Any
+"""
+配置模块
 
-# ============ 配置项 ============
+只保留只读配置项。全局状态已迁移到 src/core/state.py 的 AppState 单例。
+"""
+
+# ============ 只读配置项 ============
 DEBUG_MODE = True
+DEFAULT_PORT = 8000
 
-# ============ 导入新模块（向后兼容） ============
-# 设备命名
-from .device.naming import NAMES, get_device_name, get_available_names
+# 静态文件目录
+STATIC_DIR = "src/static"
 
-# 文件注册
-from .file_registry import local_files, file_registry
+# 发现服务端口
+DISCOVERY_PORT = 8765
+BROADCAST_INTERVAL = 5
 
-# 传输会话（使用已有的 TransferManager）
-from .transfer.manager import transfer_sessions, transfer_manager
-
-# 中转队列
-from .relay.queues import relay_queues
+# 传输配置
+MAX_FILES_PER_SESSION = 999
+TRANSFER_TIMEOUT = 3600  # 秒
+RELAY_QUEUE_MAXSIZE = 10
+PROGRESS_BROADCAST_INTERVAL = 0.5  # 秒
