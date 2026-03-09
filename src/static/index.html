@@ -54,22 +54,22 @@
         #app-body {
             flex: 1;
             display: grid;
-            grid-template-rows: repeat(var(--display-num), 1fr);
-            gap: 10px;
+            /* 定义两列：第一列自适应(1fr)，第二列根据内容(Sidebar) */
+            grid-template-columns: 1fr auto;
+            /* 定义行：前几行给others，最后一行给self */
+            grid-template-rows: repeat(var(--others-rows), 1fr) 1fr;
+            column-gap: 0;
+            /* 必须为0，间距由 sidebar 的 margin 控制 */
+            row-gap: 10px;
             padding: 10px 20px;
             min-height: 0;
             box-sizing: border-box;
         }
 
-        #others-wrapper {
-            grid-row: span var(--others-rows);
-            display: flex;
-            gap: 10px;
-            min-height: 0;
-        }
-
         #others-list {
-            flex: 1;
+            grid-column: 1;
+            /* 只占第一列 */
+            grid-row: 1 / span var(--others-rows);
             display: grid;
             grid-template-rows: repeat(var(--others-rows), 1fr);
             gap: 10px;
@@ -77,18 +77,22 @@
         }
 
         #controls-sidebar {
+            grid-column: 2;
+            /* 占第二列 */
+            grid-row: 1 / span var(--others-rows);
             width: 0;
             overflow: hidden;
             display: flex;
             flex-direction: column;
             justify-content: center;
             align-items: center;
-            gap: 30px;
-            transition: width 0.3s ease;
+            transition: width 0.3s ease, margin-left 0.3s ease;
         }
 
         #controls-sidebar.active {
-            width: 40px;
+            width: 90px;
+            margin-left: 10px;
+            /* 当激活时，撑开与列表的间距 */
         }
 
         .triangle-btn {
@@ -97,7 +101,7 @@
             user-select: none;
             color: var(--theme);
             transition: color 0.2s;
-            padding: 10px;
+            padding: 36px;
             display: flex;
             align-items: center;
             justify-content: center;
@@ -109,6 +113,8 @@
         }
 
         #self-wrapper {
+            /* 关键点：横跨第一列和第二列 */
+            grid-column: 1 / span 2;
             grid-row: span 1;
             display: flex;
             min-height: 0;
@@ -274,12 +280,10 @@
     </header>
 
     <main id="app-body">
-        <div id="others-wrapper">
-            <div id="others-list"></div>
-            <div id="controls-sidebar">
-                <div id="btn-up" class="triangle-btn">▲</div>
-                <div id="btn-down" class="triangle-btn">▼</div>
-            </div>
+        <div id="others-list"></div>
+        <div id="controls-sidebar">
+            <div id="btn-up" class="triangle-btn">▲</div>
+            <div id="btn-down" class="triangle-btn">▼</div>
         </div>
         <div id="self-wrapper"></div>
     </main>
@@ -382,7 +386,7 @@
             return Array.from(wrap.children).find(el => el.dataset.id === targetId);
         }
 
-function updateCardProgress(targetId, isSending, transferredBytes, totalSessionSize, filesFinished, filesTotal) {
+        function updateCardProgress(targetId, isSending, transferredBytes, totalSessionSize, filesFinished, filesTotal) {
             const card = getDeviceCard(targetId);
             if (!card) return;
 
@@ -468,7 +472,7 @@ function updateCardProgress(targetId, isSending, transferredBytes, totalSessionS
             }
         }
 
-// 使用 XHR 以捕获流式进度
+        // 使用 XHR 以捕获流式进度
         function uploadFileXHR(url, fileObj, targetId) {
             return new Promise((resolve, reject) => {
                 const xhr = new XMLHttpRequest();
@@ -483,7 +487,7 @@ function updateCardProgress(targetId, isSending, transferredBytes, totalSessionS
                 xhr.upload.onprogress = (e) => {
                     if (e.lengthComputable) {
                         const now = Date.now();
-                        
+
                         // 速度计算：每秒更新一次
                         const dt = (now - lastTime) / 1000.0;
                         if (dt >= 1.0) {
@@ -492,7 +496,7 @@ function updateCardProgress(targetId, isSending, transferredBytes, totalSessionS
                             lastLoadedBytes = e.loaded;
                             lastTime = now;
                         }
-                        
+
                         // 计算已传输的总字节数 = 之前已完成 + 当前文件进度
                         const transferredBytes = bytesBeforeThisFile + e.loaded;
                         updateCardProgress(targetId, true, transferredBytes, window._totalSessionSize, window._finishedFiles, window._totalFiles);
@@ -570,7 +574,7 @@ function updateCardProgress(targetId, isSending, transferredBytes, totalSessionS
                             save_dir: saveDir
                         }));
 
-window._currentSession = d.session_id;
+                        window._currentSession = d.session_id;
                         window._finishedFiles = 0;
                         // 计算接收会话的总字节数
                         if (d.files) {
@@ -609,7 +613,7 @@ window._currentSession = d.session_id;
                 else if (d.type === 'transfer_progress') {
                     const dtNow = Date.now();
 
-if (d.finished) {
+                    if (d.finished) {
                         window._finishedFiles = (window._finishedFiles || 0) + 1;
                         // 更新已完成字节数
                         if (d.bytes_finished !== undefined) {
@@ -652,7 +656,7 @@ if (d.finished) {
                             updateCardProgress(d.sender_id, false, transferredBytes, totalSessionSize, window._finishedFiles, window._totalFiles);
                             logOp(`📥 正在接收: ${d.filename}`);
 
-// 速度计算：每秒更新一次
+                            // 速度计算：每秒更新一次
                             if (!window._recvLast) window._recvLast = { loaded: d.loaded, time: dtNow };
                             const dt = (dtNow - window._recvLast.time) / 1000;
                             if (dt >= 1.0) {
@@ -688,15 +692,15 @@ if (d.finished) {
                 return;
             }
 
-document.body.classList.add('transferring');
+            document.body.classList.add('transferring');
             const session_id = genId();
             window._currentSession = session_id;
             window._currentTarget = targetId;
             window._totalFiles = files.length;
             window._finishedFiles = 0;
             window._pendingFiles = {};
-            
-// 计算会话总字节数
+
+            // 计算会话总字节数
             let totalSessionSize = 0;
             const fileMeta = Array.from(files).map(f => {
                 totalSessionSize += f.size;
