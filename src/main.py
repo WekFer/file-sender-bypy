@@ -10,6 +10,8 @@
 5. 启动 WebView
 """
 
+import os
+import sys
 import asyncio
 import threading
 from contextlib import asynccontextmanager
@@ -28,6 +30,18 @@ from .services.device_service import NAMES
 from .api.rest import router as rest_router
 from .api.websocket import router as ws_router, ws_manager
 from .ui.webview_api import WebViewAPI, get_available_device_name
+
+
+def get_static_path():
+    """获取静态资源目录的绝对路径"""
+    if getattr(sys, "frozen", False):
+        # 打包后：exe 同级目录的 static 文件夹
+        base_path = os.path.dirname(sys.executable)
+    else:
+        # 开发环境
+        base_path = os.path.dirname(os.path.abspath(__file__))
+
+    return os.path.join(base_path, "static")
 
 
 def create_app() -> FastAPI:
@@ -53,11 +67,12 @@ def create_app() -> FastAPI:
     app.include_router(ws_router)
 
     # 静态文件
-    app.mount("/static", StaticFiles(directory="src/static"), name="static")
+    static_dir = get_static_path()
+    app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
     @app.get("/")
     async def get_index():
-        return FileResponse("src/static/index.html")
+        return FileResponse(os.path.join(static_dir, "index.html"))
 
     return app
 
@@ -142,7 +157,7 @@ async def main_async():
 
     window.events.closed += on_window_closed
 
-    webview.start(debug=DEBUG_MODE)
+    webview.start(debug=False)
 
 
 def main():

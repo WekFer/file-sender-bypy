@@ -12,3 +12,5 @@ wheels/
 
 .aider*
 .sisyphus
+
+upx.exe
