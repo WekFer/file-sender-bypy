@@ -30,7 +30,7 @@
 file_sender_bypy/
 ├── file_sender_bypy.exe   # 主程序
 ├── _internal/             # 依赖文件（勿删）
-└── app.log                # 运行日志（如遇问题可查看）
+└── static                 # 依赖文件（勿删）
 ```
 
 ---
